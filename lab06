@@ -1,0 +1,199 @@
+// C++ code - Clock Lab - Final Fixed Version
+
+
+#include <Wire.h>
+#include "rgb_lcd.h"
+
+// --- HARDWARE PIN DEFINITIONS ---
+rgb_lcd lcd;
+
+// LED Connections (PB0=8, PB1=9)
+const int led1Pin = 8;
+const int led2Pin = 9;
+
+// BUTTON CONNECTION
+const int buttonPin = A0; 
+
+// --- VARIABLES ---
+int hours = 0;
+int minutes = 0;
+int seconds = 0;
+unsigned long lastTickTime = 0;
+
+int pressCount = 0;
+unsigned long windowStartTime = 0;
+bool windowActive = false;
+int previousButtonState = LOW; 
+
+int inputMode = 0;             // 0 = Clock, 1 = Wait Minute, 2 = Wait Hour
+unsigned long ledOffTime = 0;
+
+void setup() {
+  // 1. Initialize LCD
+  lcd.begin(16, 2);
+  lcd.setRGB(255, 255, 255); 
+  lcd.print("System Ready");
+  
+  // 2. Initialize Pins
+  pinMode(buttonPin, INPUT); 
+  pinMode(led1Pin, OUTPUT); 
+  pinMode(led2Pin, OUTPUT); 
+
+  // 3. Serial
+  Serial.begin(9600);
+  Serial.println("System Started.");
+  delay(1000);
+  lcd.clear();
+}
+
+void loop() {
+  unsigned long currentMillis = millis();
+
+  // ==========================================
+  // 1. CLOCK TICK (ALWAYS RUNNING)
+  // ==========================================
+  // We moved this out of the inputMode check so time keeps ticking
+  // while you are typing!
+  if (currentMillis - lastTickTime >= 1000) {
+    lastTickTime = currentMillis;
+    incrementTime(); // Seconds increase naturally here
+    
+    // Only refresh the clock on screen if we are NOT in a menu
+    if (inputMode == 0) {
+      updateLCD();
+    }
+  }
+
+  // ==========================================
+  // 2. BUTTON INPUT
+  // ==========================================
+  int currentButtonState = digitalRead(buttonPin);
+
+  if (currentButtonState == HIGH && previousButtonState == LOW) {
+    delay(50); // Debounce
+
+    Serial.println(">>> BUTTON PRESSED! <<<");
+
+    if (!windowActive) {
+      windowActive = true;
+      windowStartTime = currentMillis;
+      pressCount = 0;
+    }
+    pressCount++;
+
+    // Visual confirmation on LCD
+    lcd.setCursor(13, 1); 
+    lcd.print("P:"); lcd.print(pressCount);
+  }
+  previousButtonState = currentButtonState;
+
+  // ==========================================
+  // 3. WINDOW EXPIRATION (3 Seconds)
+  // ==========================================
+  if (windowActive && (currentMillis - windowStartTime > 3000)) {
+    windowActive = false; 
+    lcd.setCursor(13, 1); lcd.print("   "); // Clear counter
+
+    if (pressCount == 2) {
+      inputMode = 1; // Set Minute
+      Serial.println("Mode: Enter Minute");
+      lcd.clear();
+      lcd.setCursor(0, 0); lcd.print("Set Minute:");
+      lcd.setCursor(0, 1); lcd.print("Type in Serial");
+    } 
+    else if (pressCount == 3) {
+      inputMode = 2; // Set Hour
+      Serial.println("Mode: Enter Hour");
+      lcd.clear();
+      lcd.setCursor(0, 0); lcd.print("Set Hour:");
+      lcd.setCursor(0, 1); lcd.print("Type in Serial");
+    } 
+    else {
+      Serial.println("Window closed. Ignored.");
+    }
+    pressCount = 0;
+  }
+
+  // ==========================================
+  // 4. USER INPUT (UART)
+  // ==========================================
+  if (inputMode > 0 && Serial.available() > 0) {
+    int value = Serial.parseInt(); 
+
+    // Handle empty/garbage input
+    if (value == 0 && Serial.peek() != '\n' && Serial.available() > 0) {
+        // Just consume garbage if it's not a real number
+        while(Serial.available()) Serial.read(); 
+    } else {
+        // Clear buffer
+        while (Serial.available()) Serial.read();
+
+        if (inputMode == 1) {
+          // --- SET MINUTE ---
+          // Standard logic: Setting minute resets seconds to 0
+          minutes = value % 60;
+          seconds = 0; 
+          
+          lcd.clear();
+          lcd.print("Min Updated: "); lcd.print(minutes);
+          digitalWrite(led1Pin, HIGH);
+          ledOffTime = currentMillis + 2000;
+          delay(1000); 
+        }
+        else if (inputMode == 2) {
+          // --- SET HOUR ---
+          // Requirement: "Don't touch the second"
+          hours = value % 24; 
+          // Note: We do NOT write 'seconds = 0' here. 
+          // Seconds retain their value from the background clock.
+
+          lcd.clear();
+          lcd.print("Hour Updated: "); lcd.print(hours);
+          digitalWrite(led1Pin, HIGH);
+          digitalWrite(led2Pin, HIGH);
+          ledOffTime = currentMillis + 4000;
+          delay(1000); 
+        }
+
+        // Return to clock
+        inputMode = 0;
+        lcd.clear();
+        updateLCD();
+    }
+  }
+
+  // ==========================================
+  // 5. LED OFF TIMER
+  // ==========================================
+  if (ledOffTime > 0 && currentMillis > ledOffTime) {
+    digitalWrite(led1Pin, LOW);
+    digitalWrite(led2Pin, LOW);
+    ledOffTime = 0;
+  }
+}
+
+// --- HELPER FUNCTIONS ---
+void incrementTime() {
+  seconds++;
+  if (seconds >= 60) {
+    seconds = 0;
+    minutes++;
+    if (minutes >= 60) {
+      minutes = 0;
+      hours++;
+      if (hours >= 24) hours = 0;
+    }
+  }
+}
+
+void updateLCD() {
+  lcd.setCursor(0, 0);
+  if (hours < 10) lcd.print("0");
+  lcd.print(hours);
+  lcd.print(":");
+  if (minutes < 10) lcd.print("0");
+  lcd.print(minutes);
+  lcd.print(":");
+  if (seconds < 10) lcd.print("0");
+  lcd.print(seconds);
+}
